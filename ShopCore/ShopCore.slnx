@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ShopCore.Api/ShopCore.Api.csproj" />
+    <Project Path="src/ShopCore.Application/ShopCore.Application.csproj" Id="530f73e9-721b-4936-933f-e41af0af460b" />
+    <Project Path="src/ShopCore.Domain/ShopCore.Domain.csproj" />
+    <Project Path="src/ShopCore.Infrastructure/ShopCore.Infrastructure.csproj" Id="d45c0140-ce73-4e09-83e1-904eb41bdf0d" />
+  </Folder>
+</Solution>
