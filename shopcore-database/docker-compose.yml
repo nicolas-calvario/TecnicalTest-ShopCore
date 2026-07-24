@@ -1,0 +1,37 @@
+services:
+  shopcore-sqlserver:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopcore-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
+      DB_NAME: "${DB_NAME:-ShopCoreDb}"
+    ports:
+      - "${SQLSERVER_PORT:-1450}:1433"
+    volumes:
+      - shopcore-sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - shopcore-network
+
+volumes:
+  shopcore-sqlserver-data:
+    name: shopcore-sqlserver-data
+
+networks:
+  shopcore-network:
+    name: shopcore-network
+    driver: bridge
