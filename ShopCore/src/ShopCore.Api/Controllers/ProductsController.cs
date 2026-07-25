@@ -98,7 +98,7 @@ public sealed class ProductsController(IProductService productService) : Control
     /// <param name="request">Nuevo stock.</param>
     /// <param name="cancellationToken">Token de cancelación.</param>
     /// <returns>Stock actualizado.</returns>
-    [HttpPost("{id:guid}/stock")]
+    [HttpPatch("{id:guid}/stock")]
     [Authorize(Policy = "Admin")]
     [SwaggerOperation(Summary = "Ajustar stock", Description = "Establece el stock absoluto del producto. El valor debe ser mayor o igual a cero y requiere el rol Admin.")]
     [ProducesResponseType<StockResult>(StatusCodes.Status200OK)]
