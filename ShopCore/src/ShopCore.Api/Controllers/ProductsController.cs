@@ -17,17 +17,17 @@ public sealed class ProductsController(IProductService productService) : Control
 {
     /// <summary>Consulta el catálogo paginado.</summary>
     /// <param name="category">Categoría opcional.</param>
-    /// <param name="page">Número de página.</param>
-    /// <param name="pageSize">Elementos por página.</param>
+    /// <param name="cursor">Cursor opaco de la página anterior.</param>
+    /// <param name="limit">Elementos por página.</param>
     /// <param name="cancellationToken">Token de cancelación.</param>
     /// <returns>Productos y metadatos de paginación.</returns>
     [HttpGet]
     [AllowAnonymous]
     [SwaggerOperation(Summary = "Consultar catálogo", Description = "Devuelve el catálogo público paginado. Permite filtrar por categoría y admite un máximo de 100 productos por página.")]
-    [ProducesResponseType<PagedResult<ProductCatalogItem>>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<PagedResult<ProductCatalogItem>>> GetCatalog([FromQuery] string? category = null, [FromQuery, Range(1, int.MaxValue)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 20, CancellationToken cancellationToken = default)
+    [ProducesResponseType<CursorPage<ProductCatalogItem>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<CursorPage<ProductCatalogItem>>> GetCatalog([FromQuery] string? category = null, [FromQuery] string? cursor = null, [FromQuery, Range(1, 100)] int limit = 20, CancellationToken cancellationToken = default)
     {
-        return Ok(await productService.GetCatalogAsync(category, page, pageSize, cancellationToken));
+        return Ok(await productService.GetCatalogAsync(category, cursor, limit, cancellationToken));
     }
 
     /// <summary>Consulta un producto y su ETag.</summary>

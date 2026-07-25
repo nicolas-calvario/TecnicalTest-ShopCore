@@ -34,4 +34,5 @@ public sealed class User
 
     public ICollection<Order> Orders { get; private set; } = [];
     public ICollection<IdempotencyRequest> IdempotencyRequests { get; private set; } = [];
+    public ICollection<StockReservation> StockReservations { get; private set; } = [];
 }

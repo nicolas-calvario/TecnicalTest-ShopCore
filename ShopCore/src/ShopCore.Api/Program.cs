@@ -9,6 +9,7 @@ using ShopCore.Api.Health;
 using ShopCore.Api.OpenApi;
 using ShopCore.Infrastructure;
 using ShopCore.Infrastructure.Authentication;
+using ShopCore.Infrastructure.Outbox;
 using System.Text;
 using System.Text.Json.Serialization;
 
@@ -80,8 +81,11 @@ builder.Services.AddSwaggerGen(options =>
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT", Description = "Enter the JWT access token." });
     options.AddSecurityRequirement(document => new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] });
 });
-builder.Services.AddInfrastructure(builder.Configuration.GetConnectionString("ShopCoreDatabase") ?? throw new InvalidOperationException("Connection string 'ShopCoreDatabase' is not configured."), jwtOptions);
+var webhookOptions = builder.Configuration.GetSection(WebhookOptions.SectionName).Get<WebhookOptions>() ?? new WebhookOptions();
+builder.Services.AddInfrastructure(builder.Configuration.GetConnectionString("ShopCoreDatabase") ?? throw new InvalidOperationException("Connection string 'ShopCoreDatabase' is not configured."), jwtOptions, webhookOptions);
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("sql-server");
+builder.Services.AddHostedService<StockReservationExpirationWorker>();
+builder.Services.AddHostedService<OutboxWorker>();
 
 var app = builder.Build();
 
@@ -89,8 +93,6 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "ShopCore API v1"));
-app.UseHttpsRedirection();
-
 app.UseAuthentication();
 app.UseAuthorization();
 

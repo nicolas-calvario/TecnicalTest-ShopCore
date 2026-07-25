@@ -57,15 +57,16 @@ public sealed class OrdersController(IOrderService orderService) : ControllerBas
 
     /// <summary>Consulta órdenes visibles para el usuario.</summary>
     /// <param name="status">Estado opcional.</param>
-    /// <param name="page">Número de página.</param>
+    /// <param name="cursor">Cursor opaco de la página anterior.</param>
+    /// <param name="limit">Elementos por página.</param>
     /// <param name="cancellationToken">Token de cancelación.</param>
     /// <returns>Órdenes y metadatos de paginación.</returns>
     [HttpGet]
     [SwaggerOperation(Summary = "Consultar órdenes", Description = "Devuelve órdenes paginadas y permite filtrar por estado. Customer recibe únicamente sus órdenes; Admin recibe todas.")]
-    [ProducesResponseType<PagedResult<OrderSummaryResult>>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<PagedResult<OrderSummaryResult>>> GetOrders([FromQuery] string? status = null, [FromQuery, Range(1, int.MaxValue)] int page = 1, CancellationToken cancellationToken = default)
+    [ProducesResponseType<CursorPage<OrderSummaryResult>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<CursorPage<OrderSummaryResult>>> GetOrders([FromQuery] string? status = null, [FromQuery] string? cursor = null, [FromQuery, Range(1, 100)] int limit = 20, CancellationToken cancellationToken = default)
     {
-        return Ok(await orderService.GetOrdersAsync(GetUserId(), User.IsInRole("Admin"), status, page, 20, cancellationToken));
+        return Ok(await orderService.GetOrdersAsync(GetUserId(), User.IsInRole("Admin"), status, cursor, limit, cancellationToken));
     }
 
     private Guid GetUserId()

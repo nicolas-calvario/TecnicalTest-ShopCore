@@ -73,16 +73,16 @@ public sealed class OrdersControllerTests
     }
 
     [Fact]
-    public async Task GetOrders_UsesFixedPageSizeAndRequestedFilter()
+    public async Task GetOrders_ForwardsCursorLimitAndRequestedFilter()
     {
         var requesterId = Guid.NewGuid();
-        var expected = new PagedResult<OrderSummaryResult>([], 2, 20, 0, 0);
+        var expected = new CursorPage<OrderSummaryResult>([], null, false);
         var service = new Mock<IOrderService>();
-        service.Setup(item => item.GetOrdersAsync(requesterId, false, "Confirmed", 2, 20, It.IsAny<CancellationToken>()))
+        service.Setup(item => item.GetOrdersAsync(requesterId, false, "Confirmed", "cursor-1", 25, It.IsAny<CancellationToken>()))
             .ReturnsAsync(expected);
         var controller = CreateController(service.Object, requesterId, "Customer");
 
-        var result = await controller.GetOrders("Confirmed", 2, CancellationToken.None);
+        var result = await controller.GetOrders("Confirmed", "cursor-1", 25, CancellationToken.None);
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         Assert.Same(expected, ok.Value);

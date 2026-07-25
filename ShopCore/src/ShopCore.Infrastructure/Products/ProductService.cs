@@ -5,21 +5,35 @@ using ShopCore.Application.Products;
 using ShopCore.Application.Products.Exceptions;
 using ShopCore.Domain.Entities;
 using ShopCore.Infrastructure.Persistence;
+using ShopCore.Infrastructure.Pagination;
 
 namespace ShopCore.Infrastructure.Products;
 
 internal sealed class ProductService(ShopCoreDbContext dbContext) : IProductService
 {
-    public async Task<PagedResult<ProductCatalogItem>> GetCatalogAsync(string? category, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<CursorPage<ProductCatalogItem>> GetCatalogAsync(string? category, string? cursor, int limit, CancellationToken cancellationToken = default)
     {
+        var normalizedCategory = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
         var query = dbContext.Products.AsNoTracking();
-        if (!string.IsNullOrWhiteSpace(category))
-            query = query.Where(product => product.Category == category.Trim());
+        if (normalizedCategory is not null)
+            query = query.Where(product => product.Category == normalizedCategory);
 
-        var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query.OrderBy(product => product.Name).ThenBy(product => product.Id).Skip((page - 1) * pageSize).Take(pageSize).Select(product => new ProductCatalogItem(product.Id, product.Sku, product.Name, product.Price, product.Stock, product.Category)).ToArrayAsync(cancellationToken);
-        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
-        return new PagedResult<ProductCatalogItem>(items, page, pageSize, totalCount, totalPages);
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            var decoded = CursorCodec.Decode<ProductCursor>(cursor);
+            if (!string.Equals(decoded.Category, normalizedCategory, StringComparison.Ordinal))
+                throw new InvalidCursorException();
+            query = query.Where(product => string.Compare(product.Name, decoded.Name) > 0 || product.Name == decoded.Name && product.Id.CompareTo(decoded.Id) > 0);
+        }
+
+        var rows = await query.OrderBy(product => product.Name).ThenBy(product => product.Id).Take(limit + 1)
+            .Select(product => new ProductCatalogItem(product.Id, product.Sku, product.Name, product.Price, product.Stock, product.Category))
+            .ToArrayAsync(cancellationToken);
+        var hasMore = rows.Length > limit;
+        var items = rows.Take(limit).ToArray();
+        var last = items.LastOrDefault();
+        var nextCursor = hasMore && last is not null ? CursorCodec.Encode(new ProductCursor(last.Name, last.Id, normalizedCategory)) : null;
+        return new CursorPage<ProductCatalogItem>(items, nextCursor, hasMore);
     }
 
     public async Task<CreatedProductResult> CreateAsync(string sku, string name, decimal price, int stock, string category, CancellationToken cancellationToken = default)
@@ -107,4 +121,6 @@ internal sealed class ProductService(ShopCoreDbContext dbContext) : IProductServ
     {
         return new ProductResult(product.Id, product.Sku, product.Name, product.Price, product.Stock, product.Category, ProductEtag.Format(product.RowVersion));
     }
+
+    private sealed record ProductCursor(string Name, Guid Id, string? Category);
 }

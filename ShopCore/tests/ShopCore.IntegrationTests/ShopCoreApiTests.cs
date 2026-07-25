@@ -182,6 +182,66 @@ public sealed class ShopCoreApiTests : IAsyncLifetime
         using var body = await ReadJsonAsync(response);
         Assert.Equal(1098m, body.RootElement.GetProperty("total").GetDecimal());
         Assert.Equal("Confirmed", body.RootElement.GetProperty("status").GetString());
+
+        using var scope = factory.Services.CreateScope();
+        var outbox = Assert.Single(scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>().OutboxMessages);
+        Assert.Equal("order.confirmed", outbox.EventType);
+        Assert.Null(outbox.ProcessedAt);
+    }
+
+    [Fact]
+    public async Task Reservation_Confirm_CreatesOrderWithoutDiscountingStockTwice()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE", 75m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        var reserve = new HttpRequestMessage(HttpMethod.Post, "/api/order-reservations")
+        {
+            Content = JsonContent.Create(new { items = new[] { new { productId = product.Id, quantity = 2 } } })
+        };
+        reserve.Headers.Add("Idempotency-Key", "reserve-1");
+
+        var reserved = await customer.SendAsync(reserve);
+
+        Assert.Equal(HttpStatusCode.Created, reserved.StatusCode);
+        using var reservationBody = await ReadJsonAsync(reserved);
+        var reservationId = reservationBody.RootElement.GetProperty("reservationId").GetGuid();
+        var confirm = new HttpRequestMessage(HttpMethod.Post, $"/api/order-reservations/{reservationId}/confirm");
+        confirm.Headers.Add("Idempotency-Key", "confirm-1");
+        var confirmed = await customer.SendAsync(confirm);
+
+        Assert.Equal(HttpStatusCode.Created, confirmed.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Equal(3, db.Products.Single().Stock);
+        Assert.Equal(StockReservationStatuses.Confirmed, db.StockReservations.Single().Status);
+        Assert.Single(db.Orders);
+        Assert.Single(db.OutboxMessages);
+    }
+
+    [Fact]
+    public async Task ProductCatalog_CursorReturnsNextPageWithoutDuplicates()
+    {
+        var admin = await CreateAdminClientAsync();
+        await CreateProductAsync(admin, "CURSOR-A", 10m, 1);
+        await CreateProductAsync(admin, "CURSOR-B", 10m, 1);
+        await CreateProductAsync(admin, "CURSOR-C", 10m, 1);
+
+        var first = await client.GetAsync("/api/products?limit=2");
+        first.EnsureSuccessStatusCode();
+        using var firstBody = await ReadJsonAsync(first);
+        var firstItems = firstBody.RootElement.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToArray();
+        var cursor = firstBody.RootElement.GetProperty("nextCursor").GetString();
+        Assert.True(firstBody.RootElement.GetProperty("hasMore").GetBoolean());
+
+        var second = await client.GetAsync($"/api/products?limit=2&cursor={Uri.EscapeDataString(cursor!)}");
+        second.EnsureSuccessStatusCode();
+        using var secondBody = await ReadJsonAsync(second);
+        var secondItems = secondBody.RootElement.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToArray();
+
+        Assert.Equal(2, firstItems.Length);
+        Assert.Single(secondItems);
+        Assert.Empty(firstItems.Intersect(secondItems));
     }
 
     [Fact]

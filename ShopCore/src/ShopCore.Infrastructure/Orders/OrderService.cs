@@ -5,6 +5,7 @@ using ShopCore.Application.Orders.Exceptions;
 using ShopCore.Domain.Constants;
 using ShopCore.Domain.Entities;
 using ShopCore.Infrastructure.Persistence;
+using ShopCore.Infrastructure.Pagination;
 using System.Data;
 using System.Text.Json;
 
@@ -45,6 +46,7 @@ internal sealed class OrderService(ShopCoreDbContext dbContext) : IOrderService
         var responseBody = JsonSerializer.Serialize(result);
 
         dbContext.Orders.Add(order);
+        dbContext.OutboxMessages.Add(OrderConfirmedEventFactory.Create(order));
         idempotencyRequest.Complete(order.Id, responseBody);
         await dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -64,18 +66,34 @@ internal sealed class OrderService(ShopCoreDbContext dbContext) : IOrderService
         return new OrderDetailsResult(order.Id, order.Status, order.Total, items);
     }
 
-    public async Task<PagedResult<OrderSummaryResult>> GetOrdersAsync(Guid requesterId, bool isAdmin, string? status, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<CursorPage<OrderSummaryResult>> GetOrdersAsync(Guid requesterId, bool isAdmin, string? status, string? cursor, int limit, CancellationToken cancellationToken = default)
     {
+        var normalizedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
         var query = dbContext.Orders.AsNoTracking();
         if (!isAdmin)
             query = query.Where(order => order.CustomerId == requesterId);
-        if (!string.IsNullOrWhiteSpace(status))
-            query = query.Where(order => order.Status == status.Trim());
+        if (normalizedStatus is not null)
+            query = query.Where(order => order.Status == normalizedStatus);
 
-        var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query.OrderBy(order => order.Id).Skip((page - 1) * pageSize).Take(pageSize).Select(order => new OrderSummaryResult(order.Id, order.Status, order.Total)).ToArrayAsync(cancellationToken);
-        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
-        return new PagedResult<OrderSummaryResult>(items, page, pageSize, totalCount, totalPages);
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            var decoded = CursorCodec.Decode<OrderCursor>(cursor);
+            if (decoded.RequesterId != requesterId || decoded.IsAdmin != isAdmin || !string.Equals(decoded.Status, normalizedStatus, StringComparison.Ordinal))
+                throw new InvalidCursorException();
+            query = query.Where(order => order.CreatedAt < decoded.CreatedAt || order.CreatedAt == decoded.CreatedAt && order.Id.CompareTo(decoded.Id) < 0);
+        }
+
+        var rows = await query.OrderByDescending(order => order.CreatedAt).ThenByDescending(order => order.Id).Take(limit + 1)
+            .Select(order => new OrderCursorRow(order.Id, order.Status, order.Total, order.CreatedAt))
+            .ToArrayAsync(cancellationToken);
+        var hasMore = rows.Length > limit;
+        var selected = rows.Take(limit).ToArray();
+        var items = selected.Select(order => new OrderSummaryResult(order.Id, order.Status, order.Total)).ToArray();
+        var last = selected.LastOrDefault();
+        var nextCursor = hasMore && last is not null
+            ? CursorCodec.Encode(new OrderCursor(last.CreatedAt, last.Id, normalizedStatus, requesterId, isAdmin))
+            : null;
+        return new CursorPage<OrderSummaryResult>(items, nextCursor, hasMore);
     }
 
     private async Task<IdempotencyRequest?> FindAndLockIdempotencyRequestAsync(Guid userId, string idempotencyKey, CancellationToken cancellationToken)
@@ -128,4 +146,7 @@ internal sealed class OrderService(ShopCoreDbContext dbContext) : IOrderService
         if (command.Items.Select(item => item.ProductId).Distinct().Count() != command.Items.Count)
             throw new OrderValidationException("An order cannot contain duplicate products.");
     }
+
+    private sealed record OrderCursor(DateTime CreatedAt, Guid Id, string? Status, Guid RequesterId, bool IsAdmin);
+    private sealed record OrderCursorRow(Guid Id, string Status, decimal Total, DateTime CreatedAt);
 }

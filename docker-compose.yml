@@ -36,6 +36,8 @@ services:
       Jwt__Audience: "ShopCore.Client"
       Jwt__Secret: "${JWT_SECRET:-ShopCore-Docker-Development-Secret-2026!}"
       Jwt__ExpiresInSeconds: "3600"
+      Webhooks__OrderConfirmedUrl: "${ORDER_CONFIRMED_WEBHOOK_URL:-}"
+      Webhooks__SigningSecret: "${WEBHOOK_SIGNING_SECRET:-}"
     depends_on:
       database:
         condition: service_healthy

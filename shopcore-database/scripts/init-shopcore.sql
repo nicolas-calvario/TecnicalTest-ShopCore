@@ -207,6 +207,9 @@ BEGIN
 
         Total DECIMAL(18, 2) NOT NULL,
 
+        CreatedAt DATETIME2 NOT NULL
+            CONSTRAINT DF_Orders_CreatedAt DEFAULT SYSUTCDATETIME(),
+
         CONSTRAINT PK_Orders
             PRIMARY KEY CLUSTERED (Id),
 
@@ -220,6 +223,14 @@ BEGIN
         CONSTRAINT CK_Orders_Total_NonNegative
             CHECK (Total >= 0)
     );
+END
+GO
+
+IF COL_LENGTH(N'dbo.Orders', N'CreatedAt') IS NULL
+BEGIN
+    ALTER TABLE dbo.Orders
+        ADD CreatedAt DATETIME2 NOT NULL
+            CONSTRAINT DF_Orders_CreatedAt DEFAULT SYSUTCDATETIME();
 END
 GO
 
@@ -248,6 +259,19 @@ BEGIN
     CREATE NONCLUSTERED INDEX IX_Orders_Status
         ON dbo.Orders ([Status])
         INCLUDE (CustomerId, Total);
+END
+GO
+
+IF NOT EXISTS
+(
+    SELECT 1 FROM sys.indexes
+    WHERE name = N'IX_Orders_CreatedAt_Id'
+      AND object_id = OBJECT_ID(N'dbo.Orders')
+)
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_Orders_CreatedAt_Id
+        ON dbo.Orders (CreatedAt DESC, Id DESC)
+        INCLUDE (CustomerId, [Status], Total);
 END
 GO
 
@@ -375,7 +399,7 @@ BEGIN
             CHECK (LEN(LTRIM(RTRIM(RequestHash))) > 0),
 
         CONSTRAINT CK_IdempotencyRequests_Status
-            CHECK ([Status] IN (N'Processing', N'Completed', N'Failed')),
+            CHECK ([Status] IN (N'Processing', N'Completed')),
 
         CONSTRAINT CK_IdempotencyRequests_CompletedOrder
             CHECK
@@ -386,6 +410,15 @@ BEGIN
             )
     );
 END
+GO
+
+IF OBJECT_ID(N'dbo.CK_IdempotencyRequests_Status', N'C') IS NOT NULL
+    ALTER TABLE dbo.IdempotencyRequests DROP CONSTRAINT CK_IdempotencyRequests_Status;
+GO
+
+ALTER TABLE dbo.IdempotencyRequests
+    ADD CONSTRAINT CK_IdempotencyRequests_Status
+        CHECK ([Status] IN (N'Processing', N'Completed'));
 GO
 
 IF NOT EXISTS
@@ -416,47 +449,110 @@ END
 GO
 
 /* ============================================================
-   7. PROCEDIMIENTO PARA DESCONTAR STOCK ATÓMICAMENTE
+   7. RESERVAS DE STOCK
    ============================================================ */
 
-CREATE OR ALTER PROCEDURE dbo.usp_DecreaseProductStock
-    @ProductId UNIQUEIDENTIFIER,
-    @Quantity INT
-AS
+IF OBJECT_ID(N'dbo.StockReservations', N'U') IS NULL
 BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT ON;
+    CREATE TABLE dbo.StockReservations
+    (
+        Id UNIQUEIDENTIFIER NOT NULL,
+        CustomerId UNIQUEIDENTIFIER NOT NULL,
+        IdempotencyKey NVARCHAR(100) NOT NULL,
+        RequestHash NVARCHAR(64) NOT NULL,
+        [Status] NVARCHAR(20) NOT NULL,
+        Total DECIMAL(18, 2) NOT NULL,
+        CreatedAt DATETIME2 NOT NULL,
+        ExpiresAt DATETIME2 NOT NULL,
+        ConfirmedOrderId UNIQUEIDENTIFIER NULL,
+        RowVersion ROWVERSION NOT NULL,
 
-    IF @Quantity <= 0
-    BEGIN
-        THROW 50001, 'Quantity must be greater than zero.', 1;
-    END;
-
-    UPDATE dbo.Products
-    SET Stock = Stock - @Quantity
-    WHERE Id = @ProductId
-      AND Stock >= @Quantity;
-
-    IF @@ROWCOUNT = 0
-    BEGIN
-        THROW 50002, 'Insufficient stock or product not found.', 1;
-    END;
-
-    SELECT
-        Id,
-        Sku,
-        [Name],
-        Price,
-        Stock,
-        Category,
-        RowVersion
-    FROM dbo.Products
-    WHERE Id = @ProductId;
+        CONSTRAINT PK_StockReservations PRIMARY KEY CLUSTERED (Id),
+        CONSTRAINT FK_StockReservations_Users FOREIGN KEY (CustomerId) REFERENCES dbo.Users (Id),
+        CONSTRAINT FK_StockReservations_Orders FOREIGN KEY (ConfirmedOrderId) REFERENCES dbo.Orders (Id),
+        CONSTRAINT CK_StockReservations_Status CHECK ([Status] IN (N'Active', N'Confirmed', N'Expired', N'Cancelled')),
+        CONSTRAINT CK_StockReservations_Total CHECK (Total >= 0),
+        CONSTRAINT CK_StockReservations_Expiration CHECK (ExpiresAt > CreatedAt)
+    );
 END
 GO
 
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_StockReservations_Customer_Key' AND object_id = OBJECT_ID(N'dbo.StockReservations'))
+    CREATE UNIQUE NONCLUSTERED INDEX UX_StockReservations_Customer_Key ON dbo.StockReservations (CustomerId, IdempotencyKey);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StockReservations_CustomerId' AND object_id = OBJECT_ID(N'dbo.StockReservations'))
+    CREATE NONCLUSTERED INDEX IX_StockReservations_CustomerId ON dbo.StockReservations (CustomerId);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StockReservations_Status_ExpiresAt' AND object_id = OBJECT_ID(N'dbo.StockReservations'))
+    CREATE NONCLUSTERED INDEX IX_StockReservations_Status_ExpiresAt ON dbo.StockReservations ([Status], ExpiresAt);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_StockReservations_ConfirmedOrderId' AND object_id = OBJECT_ID(N'dbo.StockReservations'))
+    CREATE UNIQUE NONCLUSTERED INDEX UX_StockReservations_ConfirmedOrderId ON dbo.StockReservations (ConfirmedOrderId) WHERE ConfirmedOrderId IS NOT NULL;
+GO
+
+IF OBJECT_ID(N'dbo.StockReservationItems', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.StockReservationItems
+    (
+        Id UNIQUEIDENTIFIER NOT NULL,
+        ReservationId UNIQUEIDENTIFIER NOT NULL,
+        ProductId UNIQUEIDENTIFIER NOT NULL,
+        Quantity INT NOT NULL,
+        UnitPrice DECIMAL(18, 2) NOT NULL,
+
+        CONSTRAINT PK_StockReservationItems PRIMARY KEY CLUSTERED (Id),
+        CONSTRAINT FK_StockReservationItems_Reservations FOREIGN KEY (ReservationId) REFERENCES dbo.StockReservations (Id) ON DELETE CASCADE,
+        CONSTRAINT FK_StockReservationItems_Products FOREIGN KEY (ProductId) REFERENCES dbo.Products (Id),
+        CONSTRAINT CK_StockReservationItems_Quantity CHECK (Quantity > 0),
+        CONSTRAINT CK_StockReservationItems_UnitPrice CHECK (UnitPrice >= 0)
+    );
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_StockReservationItems_Reservation_Product' AND object_id = OBJECT_ID(N'dbo.StockReservationItems'))
+    CREATE UNIQUE NONCLUSTERED INDEX UX_StockReservationItems_Reservation_Product ON dbo.StockReservationItems (ReservationId, ProductId);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StockReservationItems_ProductId' AND object_id = OBJECT_ID(N'dbo.StockReservationItems'))
+    CREATE NONCLUSTERED INDEX IX_StockReservationItems_ProductId ON dbo.StockReservationItems (ProductId);
+GO
+
 /* ============================================================
-   8. PRODUCTOS DE PRUEBA
+   8. OUTBOX
+   ============================================================ */
+
+IF OBJECT_ID(N'dbo.OutboxMessages', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.OutboxMessages
+    (
+        Id UNIQUEIDENTIFIER NOT NULL,
+        EventType NVARCHAR(200) NOT NULL,
+        AggregateId UNIQUEIDENTIFIER NOT NULL,
+        Payload NVARCHAR(MAX) NOT NULL,
+        OccurredAt DATETIME2 NOT NULL,
+        ProcessedAt DATETIME2 NULL,
+        Attempts INT NOT NULL CONSTRAINT DF_OutboxMessages_Attempts DEFAULT 0,
+        NextAttemptAt DATETIME2 NULL,
+        LockedUntil DATETIME2 NULL,
+        LastError NVARCHAR(1000) NULL,
+
+        CONSTRAINT PK_OutboxMessages PRIMARY KEY CLUSTERED (Id),
+        CONSTRAINT CK_OutboxMessages_Attempts CHECK (Attempts >= 0)
+    );
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_OutboxMessages_Pending' AND object_id = OBJECT_ID(N'dbo.OutboxMessages'))
+    CREATE NONCLUSTERED INDEX IX_OutboxMessages_Pending
+        ON dbo.OutboxMessages (ProcessedAt, NextAttemptAt, LockedUntil)
+        INCLUDE (OccurredAt, EventType, Attempts);
+GO
+
+/* ============================================================
+   9. PRODUCTOS DE PRUEBA
    ============================================================ */
 
 IF NOT EXISTS
@@ -512,7 +608,7 @@ END
 GO
 
 /* ============================================================
-   9. VALIDACIÓN FINAL
+   10. VALIDACIÓN FINAL
    ============================================================ */
 
 PRINT 'Inicialización de ShopCoreDb completada correctamente.';

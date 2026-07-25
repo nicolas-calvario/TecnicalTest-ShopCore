@@ -46,9 +46,4 @@ public sealed class IdempotencyRequest
         ResponseBody = responseBody;
         Status = IdempotencyStatuses.Completed;
     }
-
-    public void Fail()
-    {
-        Status = IdempotencyStatuses.Failed;
-    }
 }

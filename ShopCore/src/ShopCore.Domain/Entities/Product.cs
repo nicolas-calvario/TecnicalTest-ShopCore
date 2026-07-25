@@ -27,6 +27,7 @@ public sealed class Product
     public byte[] RowVersion { get; private set; } = [];
 
     public ICollection<OrderItem> OrderItems { get; private set; } = [];
+    public ICollection<StockReservationItem> StockReservationItems { get; private set; } = [];
 
     public void Update(decimal price, int stock)
     {

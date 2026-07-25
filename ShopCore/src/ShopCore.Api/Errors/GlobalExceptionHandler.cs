@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using ShopCore.Application.Authentication.Exceptions;
 using ShopCore.Application.Orders.Exceptions;
+using ShopCore.Application.Common;
+using ShopCore.Application.Reservations.Exceptions;
 using DuplicateSkuException = ShopCore.Application.Products.Exceptions.DuplicateSkuException;
 using InvalidEtagException = ShopCore.Application.Products.Exceptions.InvalidEtagException;
 using PreconditionFailedException = ShopCore.Application.Products.Exceptions.PreconditionFailedException;
@@ -44,13 +46,17 @@ internal sealed class GlobalExceptionHandler(IProblemDetailsService problemDetai
             IdempotencyKeyRequiredException => (StatusCodes.Status428PreconditionRequired, "Precondition required"),
             OrderNotFoundException => (StatusCodes.Status404NotFound, "Order not found"),
             OrderAccessDeniedException => (StatusCodes.Status403Forbidden, "Forbidden"),
+            ReservationNotFoundException => (StatusCodes.Status404NotFound, "Reservation not found"),
+            ReservationAccessDeniedException => (StatusCodes.Status403Forbidden, "Forbidden"),
+            ReservationExpiredException or ReservationConflictException => (StatusCodes.Status409Conflict, "Reservation conflict"),
+            InvalidCursorException => (StatusCodes.Status400BadRequest, "Invalid cursor"),
             DuplicateSkuException => (StatusCodes.Status409Conflict, "SKU already registered"),
             ProductInUseException => (StatusCodes.Status409Conflict, "Product is in use"),
             ProductNotFoundException or ProductConcurrencyNotFoundException => (StatusCodes.Status404NotFound, "Product not found"),
             PreconditionRequiredException => (StatusCodes.Status428PreconditionRequired, "Precondition required"),
             PreconditionFailedException => (StatusCodes.Status412PreconditionFailed, "Precondition failed"),
             InvalidEtagException => (StatusCodes.Status400BadRequest, "Invalid ETag"),
-            OrderValidationException or ArgumentException => (StatusCodes.Status422UnprocessableEntity, "Validation failed"),
+            OrderValidationException or ReservationValidationException or ArgumentException => (StatusCodes.Status422UnprocessableEntity, "Validation failed"),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred")
         };
     }
