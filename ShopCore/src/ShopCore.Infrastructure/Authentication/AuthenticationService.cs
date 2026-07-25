@@ -14,15 +14,15 @@ namespace ShopCore.Infrastructure.Authentication;
 
 internal sealed class AuthenticationService(ShopCoreDbContext dbContext, IPasswordHasher<User> passwordHasher, JwtOptions jwtOptions) : IAuthenticationService
 {
-    public async Task<RegisteredUserResult> RegisterAsync(string email, string password, string role, CancellationToken cancellationToken = default)
+    public async Task<RegisteredUserResult> RegisterAsync(string name, string email, string password, string role, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
         if (await dbContext.Users.AnyAsync(user => user.Email == normalizedEmail, cancellationToken))
             throw new DuplicateEmailException();
 
-        var hashingUser = new User(normalizedEmail, "pending", role);
+        var hashingUser = new User(name, normalizedEmail, "pending", role);
         var passwordHash = passwordHasher.HashPassword(hashingUser, password);
-        var user = new User(normalizedEmail, passwordHash, role);
+        var user = new User(name, normalizedEmail, passwordHash, role);
         dbContext.Users.Add(user);
 
         try
@@ -34,7 +34,7 @@ internal sealed class AuthenticationService(ShopCoreDbContext dbContext, IPasswo
             throw new DuplicateEmailException();
         }
 
-        return new RegisteredUserResult(user.Id, user.Email, user.Role);
+        return new RegisteredUserResult(user.Id, user.Name, user.Email, user.Role);
     }
 
     public async Task<LoginResult> LoginAsync(string email, string password, CancellationToken cancellationToken = default)

@@ -5,4 +5,8 @@
     <Project Path="src/ShopCore.Domain/ShopCore.Domain.csproj" />
     <Project Path="src/ShopCore.Infrastructure/ShopCore.Infrastructure.csproj" Id="d45c0140-ce73-4e09-83e1-904eb41bdf0d" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ShopCore.IntegrationTests/ShopCore.IntegrationTests.csproj" />
+    <Project Path="tests/ShopCore.UnitTests/ShopCore.UnitTests.csproj" />
+  </Folder>
 </Solution>

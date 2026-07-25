@@ -56,6 +56,8 @@ BEGIN
         Id UNIQUEIDENTIFIER NOT NULL
             CONSTRAINT DF_Users_Id DEFAULT NEWSEQUENTIALID(),
 
+        [Name] NVARCHAR(200) NOT NULL,
+
         Email NVARCHAR(256) NOT NULL,
 
         PasswordHash NVARCHAR(500) NOT NULL,
@@ -64,6 +66,9 @@ BEGIN
 
         CONSTRAINT PK_Users
             PRIMARY KEY CLUSTERED (Id),
+
+        CONSTRAINT CK_Users_Name_NotEmpty
+            CHECK (LEN(LTRIM(RTRIM([Name]))) > 0),
 
         CONSTRAINT CK_Users_Email_NotEmpty
             CHECK (LEN(LTRIM(RTRIM(Email))) > 0),
@@ -77,13 +82,22 @@ BEGIN
 END
 GO
 
-/* Elimina la columna heredada que no forma parte del contrato de Users. */
-IF COL_LENGTH(N'dbo.Users', N'Name') IS NOT NULL
+/* Agrega Name a instalaciones existentes sin perder usuarios. */
+IF COL_LENGTH(N'dbo.Users', N'Name') IS NULL
 BEGIN
-    IF OBJECT_ID(N'dbo.CK_Users_Name_NotEmpty', N'C') IS NOT NULL
-        ALTER TABLE dbo.Users DROP CONSTRAINT CK_Users_Name_NotEmpty;
+    ALTER TABLE dbo.Users
+        ADD [Name] NVARCHAR(200) NOT NULL
+            CONSTRAINT DF_Users_Name DEFAULT N'Usuario';
 
-    ALTER TABLE dbo.Users DROP COLUMN [Name];
+    ALTER TABLE dbo.Users DROP CONSTRAINT DF_Users_Name;
+END
+GO
+
+IF OBJECT_ID(N'dbo.CK_Users_Name_NotEmpty', N'C') IS NULL
+BEGIN
+    ALTER TABLE dbo.Users
+        ADD CONSTRAINT CK_Users_Name_NotEmpty
+            CHECK (LEN(LTRIM(RTRIM([Name]))) > 0);
 END
 GO
 

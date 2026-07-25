@@ -19,4 +19,8 @@
     <ProjectReference Include="..\ShopCore.Domain\ShopCore.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShopCore.UnitTests" />
+  </ItemGroup>
+
 </Project>

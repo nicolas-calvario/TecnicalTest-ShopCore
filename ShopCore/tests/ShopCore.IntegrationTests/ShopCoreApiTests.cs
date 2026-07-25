@@ -1,0 +1,339 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using ShopCore.Domain.Constants;
+using ShopCore.Domain.Entities;
+using ShopCore.Infrastructure.Persistence;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace ShopCore.IntegrationTests;
+
+[Collection(ShopCoreCollection.Name)]
+public sealed class ShopCoreApiTests : IAsyncLifetime
+{
+    private const string CustomerEmail = "customer@shopcore.local";
+    private const string CustomerPassword = "Customer123!";
+    private const string AdminEmail = "admin@shopcore.local";
+    private const string AdminPassword = "Admin123!";
+
+    private readonly ShopCoreApiFactory factory;
+    private readonly HttpClient client;
+
+    public ShopCoreApiTests(MsSqlFixture sqlServer)
+    {
+        factory = new ShopCoreApiFactory(sqlServer.ConnectionString);
+        client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+    }
+
+    public Task InitializeAsync() => factory.ResetDatabaseAsync();
+
+    public async Task DisposeAsync()
+    {
+        client.Dispose();
+        await factory.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Register_ValidRequest_CreatesCustomer()
+    {
+        var response = await RegisterAsync(CustomerEmail, CustomerPassword);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        Assert.Equal("Customer", body.RootElement.GetProperty("name").GetString());
+        Assert.Equal(CustomerEmail, body.RootElement.GetProperty("email").GetString());
+        Assert.Equal(UserRoles.Customer, body.RootElement.GetProperty("role").GetString());
+
+        using var scope = factory.Services.CreateScope();
+        var user = Assert.Single(scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>().Users);
+        Assert.NotEqual(CustomerPassword, user.PasswordHash);
+    }
+
+    [Fact]
+    public async Task Register_DuplicateEmail_ReturnsConflict()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync(CustomerEmail, CustomerPassword)).StatusCode);
+
+        var duplicate = await RegisterAsync(CustomerEmail.ToUpperInvariant(), CustomerPassword);
+
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        await AssertProblemDetailsAsync(duplicate, 409);
+    }
+
+    [Fact]
+    public async Task Register_WithoutRole_IsRejected()
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            name = "Customer",
+            email = "attacker@shopcore.local",
+            password = CustomerPassword
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>().Users);
+    }
+
+    [Fact]
+    public async Task Register_WithAdminRole_CreatesAdmin()
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            name = "Administrator",
+            email = AdminEmail,
+            password = AdminPassword,
+            role = UserRoles.Admin
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        Assert.Equal("Administrator", body.RootElement.GetProperty("name").GetString());
+        Assert.Equal(UserRoles.Admin, body.RootElement.GetProperty("role").GetString());
+    }
+
+    [Fact]
+    public async Task Login_ValidCredentials_ReturnsJwt()
+    {
+        await RegisterAsync(CustomerEmail, CustomerPassword);
+
+        var response = await client.PostAsJsonAsync("/api/auth/login", new { email = CustomerEmail, password = CustomerPassword });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("accessToken").GetString()));
+        Assert.Equal("Bearer", body.RootElement.GetProperty("tokenType").GetString());
+        Assert.True(body.RootElement.GetProperty("expiresIn").GetInt32() > 0);
+    }
+
+    [Fact]
+    public async Task ProtectedEndpoint_WithoutToken_ReturnsUnauthorized()
+    {
+        var response = await client.GetAsync($"/api/products/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertProblemDetailsAsync(response, 401);
+    }
+
+    [Fact]
+    public async Task Customer_CannotCreateProduct()
+    {
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+
+        var response = await CreateProductAsync(customer, "SKU-CUSTOMER", 10m, 5);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_CanCreateProduct()
+    {
+        var admin = await CreateAdminClientAsync();
+
+        var response = await CreateProductAsync(admin, "SKU-ADMIN", 499m, 50);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.True(response.Headers.Location is not null);
+        Assert.True(response.Headers.ETag is not null);
+    }
+
+    [Fact]
+    public async Task Update_WithValidEtag_ReturnsOk()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-ETAG", 499m, 50);
+
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/products/{product.Id}")
+        {
+            Content = JsonContent.Create(new { price = 549m, stock = 45 })
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", product.Etag);
+        var response = await admin.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotEqual(product.Etag, response.Headers.ETag?.ToString());
+    }
+
+    [Fact]
+    public async Task Update_WithStaleEtag_ReturnsPreconditionFailed()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-STALE", 499m, 50);
+        Assert.Equal(HttpStatusCode.OK, (await UpdateProductAsync(admin, product.Id, product.Etag, 500m, 49)).StatusCode);
+
+        var staleResponse = await UpdateProductAsync(admin, product.Id, product.Etag, 501m, 48);
+
+        Assert.Equal(HttpStatusCode.PreconditionFailed, staleResponse.StatusCode);
+        await AssertProblemDetailsAsync(staleResponse, 412);
+    }
+
+    [Fact]
+    public async Task Order_WithAvailableStock_ReturnsCreated()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-ORDER", 549m, 2);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+
+        var response = await CreateOrderAsync(customer, product.Id, 2, Guid.NewGuid().ToString());
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        Assert.Equal(1098m, body.RootElement.GetProperty("total").GetDecimal());
+        Assert.Equal("Confirmed", body.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Order_WithInsufficientStock_ReturnsConflict()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-LOW", 100m, 1);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+
+        var response = await CreateOrderAsync(customer, product.Id, 2, Guid.NewGuid().ToString());
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        Assert.Equal(product.Id, body.RootElement.GetProperty("productId").GetGuid());
+        Assert.Equal(1, body.RootElement.GetProperty("available").GetInt32());
+    }
+
+    [Fact]
+    public async Task RepeatingOrder_WithSameKey_DoesNotCreateAnotherOrder()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-IDEMPOTENT", 100m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        var key = Guid.NewGuid().ToString();
+
+        var first = await CreateOrderAsync(customer, product.Id, 2, key);
+        var second = await CreateOrderAsync(customer, product.Id, 2, key);
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        using var firstBody = await ReadJsonAsync(first);
+        using var secondBody = await ReadJsonAsync(second);
+        Assert.Equal(firstBody.RootElement.GetProperty("orderId").GetGuid(), secondBody.RootElement.GetProperty("orderId").GetGuid());
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Single(db.Orders);
+        Assert.Equal(3, db.Products.Single().Stock);
+    }
+
+    [Fact]
+    public async Task Customer_CannotReadAnotherCustomersOrder()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-OWNERSHIP", 100m, 5);
+        var owner = await CreateCustomerClientAsync("owner@shopcore.local");
+        var other = await CreateCustomerClientAsync("other@shopcore.local");
+        var created = await CreateOrderAsync(owner, product.Id, 1, Guid.NewGuid().ToString());
+        using var body = await ReadJsonAsync(created);
+        var orderId = body.RootElement.GetProperty("orderId").GetGuid();
+
+        var response = await other.GetAsync($"/api/orders/{orderId}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TwoConcurrentOrders_DoNotLeaveStockNegative()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-CONCURRENT", 100m, 1);
+        var firstCustomer = await CreateCustomerClientAsync("first@shopcore.local");
+        var secondCustomer = await CreateCustomerClientAsync("second@shopcore.local");
+
+        var responses = await Task.WhenAll(
+            CreateOrderAsync(firstCustomer, product.Id, 1, Guid.NewGuid().ToString()),
+            CreateOrderAsync(secondCustomer, product.Id, 1, Guid.NewGuid().ToString()));
+
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Created);
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Equal(0, db.Products.Single().Stock);
+        Assert.Single(db.Orders);
+    }
+
+    private Task<HttpResponseMessage> RegisterAsync(string email, string password)
+        => client.PostAsJsonAsync("/api/auth/register", new { name = "Customer", email, password, role = UserRoles.Customer });
+
+    private async Task<HttpClient> CreateCustomerClientAsync(string email)
+    {
+        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync(email, CustomerPassword)).StatusCode);
+        return await CreateAuthenticatedClientAsync(email, CustomerPassword);
+    }
+
+    private async Task<HttpClient> CreateAdminClientAsync()
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var services = scope.ServiceProvider;
+            var hasher = services.GetRequiredService<IPasswordHasher<User>>();
+            var placeholder = new User("Administrator", AdminEmail, "pending", UserRoles.Admin);
+            var admin = new User("Administrator", AdminEmail, hasher.HashPassword(placeholder, AdminPassword), UserRoles.Admin);
+            services.GetRequiredService<ShopCoreDbContext>().Users.Add(admin);
+            await services.GetRequiredService<ShopCoreDbContext>().SaveChangesAsync();
+        }
+
+        return await CreateAuthenticatedClientAsync(AdminEmail, AdminPassword);
+    }
+
+    private async Task<HttpClient> CreateAuthenticatedClientAsync(string email, string password)
+    {
+        var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+        login.EnsureSuccessStatusCode();
+        using var body = await ReadJsonAsync(login);
+        var authenticatedClient = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        authenticatedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.RootElement.GetProperty("accessToken").GetString());
+        return authenticatedClient;
+    }
+
+    private static Task<HttpResponseMessage> CreateProductAsync(HttpClient admin, string sku, decimal price, int stock)
+        => admin.PostAsJsonAsync("/api/products", new { sku, name = sku, price, stock, category = "Peripherals" });
+
+    private static async Task<(Guid Id, string Etag)> CreateProductAndReadAsync(HttpClient admin, string sku, decimal price, int stock)
+    {
+        var response = await CreateProductAsync(admin, sku, price, stock);
+        response.EnsureSuccessStatusCode();
+        using var body = await ReadJsonAsync(response);
+        return (body.RootElement.GetProperty("id").GetGuid(), body.RootElement.GetProperty("etag").GetString()!);
+    }
+
+    private static Task<HttpResponseMessage> UpdateProductAsync(HttpClient admin, Guid productId, string etag, decimal price, int stock)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/products/{productId}")
+        {
+            Content = JsonContent.Create(new { price, stock })
+        };
+        request.Headers.TryAddWithoutValidation("If-Match", etag);
+        return admin.SendAsync(request);
+    }
+
+    private static Task<HttpResponseMessage> CreateOrderAsync(HttpClient customer, Guid productId, int quantity, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/orders")
+        {
+            Content = JsonContent.Create(new { items = new[] { new { productId, quantity } } })
+        };
+        request.Headers.Add("Idempotency-Key", key);
+        return customer.SendAsync(request);
+    }
+
+    private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response)
+    {
+        var json = await response.Content.ReadAsStringAsync();
+        return JsonDocument.Parse(json);
+    }
+
+    private static async Task AssertProblemDetailsAsync(HttpResponseMessage response, int status)
+    {
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var body = await ReadJsonAsync(response);
+        Assert.Equal(status, body.RootElement.GetProperty("status").GetInt32());
+    }
+}
