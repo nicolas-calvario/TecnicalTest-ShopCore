@@ -927,7 +927,8 @@
   "variable": [
     {
       "key": "ApiBase",
-      "value": ""
+      "value": "http://localhost:7137",
+      "type": "string"
     },
     {
       "key": "authTokenAdmin",
