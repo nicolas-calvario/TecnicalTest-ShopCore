@@ -1,0 +1,50 @@
+name: shopcore
+
+services:
+  database:
+    build:
+      context: ./shopcore-database
+      dockerfile: Dockerfile
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-ShopCore_Docker_2026!}"
+      DB_NAME: "ShopCoreDb"
+    volumes:
+      - shopcore-data:/var/opt/mssql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -b -d ShopCoreDb -Q \"SELECT TOP (1) 1 FROM dbo.Users\" > /dev/null 2>&1"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./ShopCore
+      dockerfile: src/ShopCore.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      ASPNETCORE_URLS: "http://+:8080"
+      ConnectionStrings__ShopCoreDatabase: "Server=database,1433;Database=ShopCoreDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-ShopCore_Docker_2026!};TrustServerCertificate=True;Encrypt=False"
+      Jwt__Issuer: "ShopCore.Api"
+      Jwt__Audience: "ShopCore.Client"
+      Jwt__Secret: "${JWT_SECRET:-ShopCore-Docker-Development-Secret-2026!}"
+      Jwt__ExpiresInSeconds: "3600"
+      Webhooks__OrderConfirmedUrl: "${ORDER_CONFIRMED_WEBHOOK_URL:-}"
+      Webhooks__SigningSecret: "${WEBHOOK_SIGNING_SECRET:-}"
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "7137:8080"
+    restart: unless-stopped
+
+volumes:
+  shopcore-data:
+    name: shopcore-data
