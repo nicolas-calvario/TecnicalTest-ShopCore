@@ -13,6 +13,9 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
 COPY ["src/ShopCore.Api/ShopCore.Api.csproj", "src/ShopCore.Api/"]
+COPY ["src/ShopCore.Application/ShopCore.Application.csproj", "src/ShopCore.Application/"]
+COPY ["src/ShopCore.Domain/ShopCore.Domain.csproj", "src/ShopCore.Domain/"]
+COPY ["src/ShopCore.Infrastructure/ShopCore.Infrastructure.csproj", "src/ShopCore.Infrastructure/"]
 RUN dotnet restore "./src/ShopCore.Api/ShopCore.Api.csproj"
 COPY . .
 WORKDIR "/src/src/ShopCore.Api"

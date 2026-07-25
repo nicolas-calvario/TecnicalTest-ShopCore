@@ -20,31 +20,48 @@ ShopCore/
 
 ## Requisitos locales
 
-- SDK de .NET 10.
 - Docker Desktop o un motor compatible con Docker Compose.
 
-## Iniciar SQL Server
+## Inicio rápido
 
-```powershell
-cd shopcore-database
-docker compose up -d --build
-cd ..
+Después de clonar el repositorio, inicia Docker Desktop y ejecuta:
+
+```text
+iniciar-shopcore.cmd
 ```
 
-La documentación específica de la base de datos está en `shopcore-database/README.md`.
+El archivo construye las imágenes, inicia SQL Server, espera su inicialización, inicia la API y comprueba el endpoint de salud.
 
-## Ejecutar la API
+Direcciones:
+
+- API: `http://localhost:7137`
+- Swagger: `http://localhost:7137/swagger`
+- Health check: `http://localhost:7137/health`
+
+No es necesario instalar el SDK de .NET ni SQL Server para este modo de ejecución.
+
+Para detener el entorno:
+
+```powershell
+docker compose down
+```
+
+Los datos permanecen en el volumen `shopcore-data`. Para eliminarlos:
+
+```powershell
+docker compose down -v
+```
+
+## Desarrollo local
+
+Para ejecutar sin contenerizar la API se requiere el SDK de .NET 10:
 
 ```powershell
 dotnet restore ShopCore\ShopCore.slnx --source https://api.nuget.org/v3/index.json
 dotnet run --project ShopCore\src\ShopCore.Api\ShopCore.Api.csproj
 ```
 
-Direcciones predeterminadas:
-
-- Swagger: `https://localhost:7137/swagger`
-- API HTTP: `http://localhost:5136`
-- Health check: `https://localhost:7137/health`
+La documentación específica del contenedor de base de datos está en `shopcore-database/README.md`.
 
 ## Ejecutar las pruebas
 
