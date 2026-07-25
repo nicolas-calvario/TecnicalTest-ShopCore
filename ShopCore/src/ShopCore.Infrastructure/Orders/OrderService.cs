@@ -4,8 +4,8 @@ using ShopCore.Application.Orders;
 using ShopCore.Application.Orders.Exceptions;
 using ShopCore.Domain.Constants;
 using ShopCore.Domain.Entities;
-using ShopCore.Infrastructure.Persistence;
 using ShopCore.Infrastructure.Pagination;
+using ShopCore.Infrastructure.Persistence;
 using System.Data;
 using System.Text.Json;
 

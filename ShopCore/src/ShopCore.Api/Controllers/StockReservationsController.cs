@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShopCore.Api.Contracts.Orders;
 using ShopCore.Api.Contracts.Reservations;
-using ShopCore.Application.Orders;
+using ShopCore.Application.Common;
 using ShopCore.Application.Orders.Exceptions;
 using ShopCore.Application.Reservations;
 using Swashbuckle.AspNetCore.Annotations;
@@ -16,6 +16,16 @@ namespace ShopCore.Api.Controllers;
 [SwaggerTag("Reservas temporales de inventario para clientes.")]
 public sealed class StockReservationsController(IStockReservationService reservationService) : ControllerBase
 {
+    [HttpGet]
+    [SwaggerOperation(Summary = "Consultar reservaciones", Description = "Devuelve únicamente las reservaciones del Customer autenticado, con filtro opcional por estado y paginación por cursor.")]
+    [ProducesResponseType<CursorPage<ReservationSummaryResult>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<CursorPage<ReservationSummaryResult>>> GetReservations(
+        [FromQuery] string? status = null,
+        [FromQuery] string? cursor = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int limit = 20,
+        CancellationToken cancellationToken = default)
+        => Ok(await reservationService.GetByCustomerAsync(GetUserId(), status, cursor, limit, cancellationToken));
+
     [HttpPost]
     [SwaggerOperation(Summary = "Reservar stock", Description = "Reserva inventario durante 15 minutos. Requiere Idempotency-Key.")]
     [ProducesResponseType<ReservationResponse>(StatusCodes.Status201Created)]

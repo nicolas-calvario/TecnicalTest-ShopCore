@@ -3,15 +3,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShopCore.Application.Authentication;
 using ShopCore.Application.Orders;
-using ShopCore.Application.Products;
 using ShopCore.Application.Outbox;
+using ShopCore.Application.Products;
 using ShopCore.Application.Reservations;
 using ShopCore.Domain.Entities;
 using ShopCore.Infrastructure.Authentication;
 using ShopCore.Infrastructure.Orders;
+using ShopCore.Infrastructure.Outbox;
 using ShopCore.Infrastructure.Persistence;
 using ShopCore.Infrastructure.Products;
-using ShopCore.Infrastructure.Outbox;
 using ShopCore.Infrastructure.Reservations;
 
 namespace ShopCore.Infrastructure;

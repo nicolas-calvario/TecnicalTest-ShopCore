@@ -109,12 +109,13 @@ Idempotency-Key: reserve-001
 Una reserva activa se confirma o cancela con:
 
 ```http
+GET    /api/order-reservations?status=Active&limit=20&cursor={nextCursor}
 POST   /api/order-reservations/{id}/confirm
 DELETE /api/order-reservations/{id}
 GET    /api/order-reservations/{id}
 ```
 
-La confirmación requiere otro `Idempotency-Key`. Un proceso en segundo plano expira las reservas vencidas y devuelve el stock exactamente una vez.
+El listado devuelve exclusivamente las reservaciones del `Customer` autenticado. La confirmación requiere otro `Idempotency-Key`. Un proceso en segundo plano expira las reservas vencidas y devuelve el stock exactamente una vez.
 
 ### Outbox y webhook
 

@@ -4,8 +4,8 @@ using ShopCore.Application.Common;
 using ShopCore.Application.Products;
 using ShopCore.Application.Products.Exceptions;
 using ShopCore.Domain.Entities;
-using ShopCore.Infrastructure.Persistence;
 using ShopCore.Infrastructure.Pagination;
+using ShopCore.Infrastructure.Persistence;
 
 namespace ShopCore.Infrastructure.Products;
 

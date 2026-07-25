@@ -520,6 +520,193 @@
       "name": "Customer",
       "item": [
         {
+          "name": "Reservations",
+          "item": [
+            {
+              "name": "ReservationsById",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{authTokenCustomer}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{ApiBase}}/api/order-reservations/67523383-e0f7-499d-8e34-94a1c1a7cc5f",
+                  "host": [
+                    "{{ApiBase}}"
+                  ],
+                  "path": [
+                    "api",
+                    "order-reservations",
+                    "67523383-e0f7-499d-8e34-94a1c1a7cc5f"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "ReservationsAll",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{authTokenCustomer}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{ApiBase}}/api/order-reservations",
+                  "host": [
+                    "{{ApiBase}}"
+                  ],
+                  "path": [
+                    "api",
+                    "order-reservations"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "reservations",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{authTokenCustomer}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "8f3c1d2e-4b73-9404-4323-343434",
+                    "type": "text"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n  \"items\": [\r\n    {\r\n      \"productId\": \"2f04433e-f36b-1410-88a9-0020226da931\",\r\n      \"quantity\": 5\r\n    }\r\n  ]\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{ApiBase}}/api/order-reservations",
+                  "host": [
+                    "{{ApiBase}}"
+                  ],
+                  "path": [
+                    "api",
+                    "order-reservations"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "ReservationsConfirm",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{authTokenCustomer}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "8f3c1d2e-4b73-9404-b6e2-a34568434",
+                    "type": "text"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{ApiBase}}/api/order-reservations/67523383-e0f7-499d-8e34-94a1c1a7cc5f/confirm",
+                  "host": [
+                    "{{ApiBase}}"
+                  ],
+                  "path": [
+                    "api",
+                    "order-reservations",
+                    "67523383-e0f7-499d-8e34-94a1c1a7cc5f",
+                    "confirm"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "New Request",
+              "request": {
+                "method": "GET",
+                "header": []
+              },
+              "response": []
+            },
+            {
+              "name": "Reservations",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{authTokenCustomer}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{ApiBase}}/api/order-reservations/e6316637-3e98-4370-be76-5c4df6345190",
+                  "host": [
+                    "{{ApiBase}}"
+                  ],
+                  "path": [
+                    "api",
+                    "order-reservations",
+                    "e6316637-3e98-4370-be76-5c4df6345190"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "ProductoById",
           "protocolProfileBehavior": {
             "disableBodyPruning": true

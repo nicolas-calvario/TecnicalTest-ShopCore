@@ -6,7 +6,7 @@ Utilicé un asistente de programación basado en IA como herramienta de apoyo du
 
 ## Actividades apoyadas por IA
 
-La IA se utilizó principalmente para:
+Usé la IA principalmente para:
 
 - Contrastar la implementación con los requerimientos del reto.
 - Proponer e implementar casos de prueba adicionales y escenarios límite.
@@ -15,11 +15,11 @@ La IA se utilizó principalmente para:
 - Ayudar a localizar inconsistencias entre contratos, código y pruebas.
 - Verificar si se cubren todos los requerimientos planteados.
 
-Las sugerencias se revisaron antes de incorporarse. Cuando una propuesta no correspondía con el alcance o con las decisiones del proyecto, se modificó o descartó.
+Revisé cada sugerencia antes de incorporarla. Cuando una propuesta no correspondía con el alcance o con las decisiones del proyecto, la modifiqué o la descarté.
 
 ## Prompts
 
-Los prompts se enfocaron en solicitar una segunda revisión técnica sobre trabajo previamente definido o implementado:
+En general, usé prompts para solicitar una segunda revisión técnica sobre trabajo que ya había definido o implementado:
 
 ```text
 Revisa la especificación de AGENTS.md y contrástala con la solución ShopCore.
@@ -51,9 +51,15 @@ representen con ProblemDetails, sin exponer stack traces, credenciales, tokens,
 cadenas de conexión o detalles internos.
 ```
 
-## Decisiones y trabajo realizado por el desarrollador
+```text
+Ayúdame a definir y ejecutar pruebas automatizadas para Reservations. Incluye
+creación, idempotencia, cancelación, expiración, confirmación, autorización,
+devolución de stock y paginación por cursor.
+```
 
-Como desarrollador fui responsable de:
+## Decisiones y trabajo que realicé
+
+Como desarrollador me encargué de:
 
 - Interpretar los requerimientos y definir el alcance final.
 - Diseñar y mantener la arquitectura por capas.
@@ -66,7 +72,7 @@ Como desarrollador fui responsable de:
 - Validar los resultados de compilación y de las pruebas.
 - Aprobar la versión final del código y la documentación.
 
-## Correcciones realizadas durante la revisión
+## Correcciones que realicé durante la revisión
 
 Durante el desarrollo identifiqué y corregí, con apoyo del análisis de la herramienta:
 
@@ -78,7 +84,7 @@ Durante el desarrollo identifiqué y corregí, con apoyo del análisis de la her
 
 ## Validación
 
-La validación final fue realizada por el desarrollador mediante:
+Para la validación final realicé:
 
 - Revisión del código y de los contratos HTTP.
 - Compilación de la solución.
@@ -87,5 +93,6 @@ La validación final fue realizada por el desarrollador mediante:
 - Verificación de JWT, roles y propiedad de recursos.
 - Revisión de ProblemDetails, ETag e idempotencia.
 - Pruebas de concurrencia para comprobar que el stock no quede negativo.
+- Pruebas unitarias y de integración para Reservations sobre creación, idempotencia, cancelación, expiración, confirmación, autorización, devolución de stock y paginación por cursor.
 
-La IA se utilizó como apoyo y segunda revisión; la responsabilidad técnica y la autoría final del proyecto corresponden al desarrollador.
+Usé la IA como apoyo y como una segunda revisión. La responsabilidad técnica, las decisiones finales y la autoría del proyecto son mías.

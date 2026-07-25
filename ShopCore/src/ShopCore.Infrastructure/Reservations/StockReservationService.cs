@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ShopCore.Application.Common;
 using ShopCore.Application.Orders;
 using ShopCore.Application.Orders.Exceptions;
 using ShopCore.Application.Reservations;
@@ -6,6 +7,7 @@ using ShopCore.Application.Reservations.Exceptions;
 using ShopCore.Domain.Constants;
 using ShopCore.Domain.Entities;
 using ShopCore.Infrastructure.Orders;
+using ShopCore.Infrastructure.Pagination;
 using ShopCore.Infrastructure.Persistence;
 using System.Data;
 using System.Security.Cryptography;
@@ -59,6 +61,48 @@ internal sealed class StockReservationService(ShopCoreDbContext dbContext) : ISt
             ?? throw new ReservationNotFoundException(reservationId);
         EnsureOwner(reservation, customerId);
         return Map(reservation);
+    }
+
+    public async Task<CursorPage<ReservationSummaryResult>> GetByCustomerAsync(
+        Guid customerId,
+        string? status,
+        string? cursor,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
+        var query = dbContext.StockReservations.AsNoTracking()
+            .Where(reservation => reservation.CustomerId == customerId);
+        if (normalizedStatus is not null)
+            query = query.Where(reservation => reservation.Status == normalizedStatus);
+
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            var decoded = CursorCodec.Decode<ReservationCursor>(cursor);
+            if (decoded.CustomerId != customerId || !string.Equals(decoded.Status, normalizedStatus, StringComparison.Ordinal))
+                throw new InvalidCursorException();
+            query = query.Where(reservation =>
+                reservation.CreatedAt < decoded.CreatedAt ||
+                reservation.CreatedAt == decoded.CreatedAt && reservation.Id.CompareTo(decoded.Id) < 0);
+        }
+
+        var rows = await query.OrderByDescending(reservation => reservation.CreatedAt)
+            .ThenByDescending(reservation => reservation.Id)
+            .Take(limit + 1)
+            .Select(reservation => new ReservationSummaryResult(
+                reservation.Id,
+                reservation.Status,
+                reservation.Total,
+                reservation.CreatedAt,
+                reservation.ExpiresAt))
+            .ToArrayAsync(cancellationToken);
+        var hasMore = rows.Length > limit;
+        var items = rows.Take(limit).ToArray();
+        var last = items.LastOrDefault();
+        var nextCursor = hasMore && last is not null
+            ? CursorCodec.Encode(new ReservationCursor(last.CreatedAt, last.ReservationId, customerId, normalizedStatus))
+            : null;
+        return new CursorPage<ReservationSummaryResult>(items, nextCursor, hasMore);
     }
 
     public async Task<OrderResult> ConfirmAsync(Guid reservationId, Guid customerId, string idempotencyKey, CancellationToken cancellationToken = default)
@@ -143,7 +187,7 @@ internal sealed class StockReservationService(ShopCoreDbContext dbContext) : ISt
 
     public async Task<int> ExpireDueAsync(int batchSize, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         var now = DateTime.UtcNow;
         var reservations = await dbContext.StockReservations
             .FromSqlInterpolated($"SELECT TOP ({batchSize}) * FROM dbo.StockReservations WITH (UPDLOCK, READPAST, ROWLOCK) WHERE Status = N'Active' AND ExpiresAt <= {now} ORDER BY ExpiresAt")
@@ -213,4 +257,6 @@ internal sealed class StockReservationService(ShopCoreDbContext dbContext) : ISt
         if (command.Items.Select(item => item.ProductId).Distinct().Count() != command.Items.Count)
             throw new ReservationValidationException("A reservation cannot contain duplicate products.");
     }
+
+    private sealed record ReservationCursor(DateTime CreatedAt, Guid Id, Guid CustomerId, string? Status);
 }

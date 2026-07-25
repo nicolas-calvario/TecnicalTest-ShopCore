@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using ShopCore.Application.Reservations;
 using ShopCore.Domain.Constants;
 using ShopCore.Domain.Entities;
 using ShopCore.Infrastructure.Persistence;
@@ -220,6 +222,178 @@ public sealed class ShopCoreApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Customer_ListsOnlyOwnReservations()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVATION-LIST", 50m, 10);
+        var owner = await CreateCustomerClientAsync("reservation-owner@shopcore.local");
+        var other = await CreateCustomerClientAsync("reservation-other@shopcore.local");
+        Assert.Equal(HttpStatusCode.Created, (await CreateReservationAsync(owner, product.Id, 2, "owner-reservation")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await CreateReservationAsync(other, product.Id, 1, "other-reservation")).StatusCode);
+
+        var response = await owner.GetAsync("/api/order-reservations?status=Active&limit=20");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = await ReadJsonAsync(response);
+        var reservations = body.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        var reservation = Assert.Single(reservations);
+        Assert.Equal("Active", reservation.GetProperty("status").GetString());
+        Assert.Equal(100m, reservation.GetProperty("total").GetDecimal());
+        Assert.False(body.RootElement.GetProperty("hasMore").GetBoolean());
+    }
+
+    [Fact]
+    public async Task RepeatingReservation_WithSameKey_DoesNotDiscountStockAgain()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-IDEMPOTENT", 20m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+
+        var first = await CreateReservationAsync(customer, product.Id, 2, "same-reservation");
+        var second = await CreateReservationAsync(customer, product.Id, 2, "same-reservation");
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        using var firstBody = await ReadJsonAsync(first);
+        using var secondBody = await ReadJsonAsync(second);
+        Assert.Equal(firstBody.RootElement.GetProperty("reservationId").GetGuid(), secondBody.RootElement.GetProperty("reservationId").GetGuid());
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Single(db.StockReservations);
+        Assert.Equal(3, db.Products.Single().Stock);
+    }
+
+    [Fact]
+    public async Task ReusingReservationKey_WithDifferentRequest_ReturnsConflict()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-CONFLICT", 20m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        Assert.Equal(HttpStatusCode.Created, (await CreateReservationAsync(customer, product.Id, 1, "conflicting-reservation")).StatusCode);
+
+        var conflict = await CreateReservationAsync(customer, product.Id, 2, "conflicting-reservation");
+
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        Assert.Equal(4, scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>().Products.Single().Stock);
+    }
+
+    [Fact]
+    public async Task CancellingReservation_RestoresStockExactlyOnce()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-CANCEL", 20m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        var created = await CreateReservationAsync(customer, product.Id, 2, "cancel-reservation");
+        using var body = await ReadJsonAsync(created);
+        var reservationId = body.RootElement.GetProperty("reservationId").GetGuid();
+
+        var cancelled = await customer.DeleteAsync($"/api/order-reservations/{reservationId}");
+        var repeated = await customer.DeleteAsync($"/api/order-reservations/{reservationId}");
+
+        Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Equal(5, db.Products.Single().Stock);
+        Assert.Equal(StockReservationStatuses.Cancelled, db.StockReservations.Single().Status);
+    }
+
+    [Fact]
+    public async Task ExpirationWorker_RestoresExpiredReservationStock()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-EXPIRE", 20m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        var created = await CreateReservationAsync(customer, product.Id, 2, "expire-reservation");
+        using var body = await ReadJsonAsync(created);
+        var reservationId = body.RootElement.GetProperty("reservationId").GetGuid();
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+            var now = DateTime.UtcNow;
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE dbo.StockReservations SET CreatedAt = {now.AddMinutes(-20)}, ExpiresAt = {now.AddMinutes(-5)} WHERE Id = {reservationId}");
+            var expired = await scope.ServiceProvider.GetRequiredService<IStockReservationService>().ExpireDueAsync(10);
+            Assert.Equal(1, expired);
+        }
+
+        using var verificationScope = factory.Services.CreateScope();
+        var verificationDb = verificationScope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Equal(5, verificationDb.Products.Single().Stock);
+        Assert.Equal(StockReservationStatuses.Expired, verificationDb.StockReservations.Single().Status);
+    }
+
+    [Fact]
+    public async Task RepeatingReservationConfirmation_DoesNotCreateDuplicateOrderOrOutbox()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-CONFIRM-REPLAY", 20m, 5);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        var created = await CreateReservationAsync(customer, product.Id, 2, "confirm-replay-reservation");
+        using var body = await ReadJsonAsync(created);
+        var reservationId = body.RootElement.GetProperty("reservationId").GetGuid();
+
+        var first = await ConfirmReservationAsync(customer, reservationId, "confirm-replay");
+        var second = await ConfirmReservationAsync(customer, reservationId, "confirm-replay");
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        using var firstBody = await ReadJsonAsync(first);
+        using var secondBody = await ReadJsonAsync(second);
+        Assert.Equal(firstBody.RootElement.GetProperty("orderId").GetGuid(), secondBody.RootElement.GetProperty("orderId").GetGuid());
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopCoreDbContext>();
+        Assert.Single(db.Orders);
+        Assert.Single(db.OutboxMessages);
+        Assert.Equal(3, db.Products.Single().Stock);
+    }
+
+    [Fact]
+    public async Task Customer_CannotReadAnotherCustomersReservation()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-OWNER", 20m, 5);
+        var owner = await CreateCustomerClientAsync("reserve-owner@shopcore.local");
+        var other = await CreateCustomerClientAsync("reserve-other@shopcore.local");
+        var created = await CreateReservationAsync(owner, product.Id, 1, "owned-reservation");
+        using var body = await ReadJsonAsync(created);
+        var reservationId = body.RootElement.GetProperty("reservationId").GetGuid();
+
+        var response = await other.GetAsync($"/api/order-reservations/{reservationId}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReservationCursor_ReturnsPagesWithoutDuplicates()
+    {
+        var admin = await CreateAdminClientAsync();
+        var product = await CreateProductAndReadAsync(admin, "SKU-RESERVE-CURSOR", 20m, 10);
+        var customer = await CreateCustomerClientAsync(CustomerEmail);
+        await CreateReservationAsync(customer, product.Id, 1, "cursor-reservation-1");
+        await CreateReservationAsync(customer, product.Id, 1, "cursor-reservation-2");
+        await CreateReservationAsync(customer, product.Id, 1, "cursor-reservation-3");
+
+        var first = await customer.GetAsync("/api/order-reservations?limit=2");
+        first.EnsureSuccessStatusCode();
+        using var firstBody = await ReadJsonAsync(first);
+        var firstIds = firstBody.RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("reservationId").GetGuid()).ToArray();
+        var cursor = firstBody.RootElement.GetProperty("nextCursor").GetString();
+        var second = await customer.GetAsync($"/api/order-reservations?limit=2&cursor={Uri.EscapeDataString(cursor!)}");
+        second.EnsureSuccessStatusCode();
+        using var secondBody = await ReadJsonAsync(second);
+        var secondIds = secondBody.RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("reservationId").GetGuid()).ToArray();
+
+        Assert.Equal(2, firstIds.Length);
+        Assert.Single(secondIds);
+        Assert.Empty(firstIds.Intersect(secondIds));
+    }
+
+    [Fact]
     public async Task ProductCatalog_CursorReturnsNextPageWithoutDuplicates()
     {
         var admin = await CreateAdminClientAsync();
@@ -380,6 +554,23 @@ public sealed class ShopCoreApiTests : IAsyncLifetime
         {
             Content = JsonContent.Create(new { items = new[] { new { productId, quantity } } })
         };
+        request.Headers.Add("Idempotency-Key", key);
+        return customer.SendAsync(request);
+    }
+
+    private static Task<HttpResponseMessage> CreateReservationAsync(HttpClient customer, Guid productId, int quantity, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/order-reservations")
+        {
+            Content = JsonContent.Create(new { items = new[] { new { productId, quantity } } })
+        };
+        request.Headers.Add("Idempotency-Key", key);
+        return customer.SendAsync(request);
+    }
+
+    private static Task<HttpResponseMessage> ConfirmReservationAsync(HttpClient customer, Guid reservationId, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/order-reservations/{reservationId}/confirm");
         request.Headers.Add("Idempotency-Key", key);
         return customer.SendAsync(request);
     }
